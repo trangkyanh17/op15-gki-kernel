@@ -95,13 +95,14 @@ jobs:
           PID_CLANG=$!
           fetch_tar "https://android.googlesource.com/platform/prebuilts/rust/+archive/refs/heads/main/linux-x86/1.82.0.tar.gz" "$TC/rust" "AOSP Rust 1.82.0" &
           PID_RUST=$!
-          fetch_tar "https://android.googlesource.com/platform/prebuilts/clang-tools/+archive/refs/heads/main/linux-x86.tar.gz" "$TC/clang-tools" "AOSP clang-tools (bindgen)" &
+          fetch_tar "https://android.googlesource.com/platform/prebuilts/clang-tools/+archive/refs/heads/main-kernel-build-2024/linux-x86.tar.gz" "$TC/clang-tools" "AOSP clang-tools (bindgen)" &
           PID_TOOLS=$!
           wait "$PID_CLANG" "$PID_RUST" "$PID_TOOLS"
 
           echo "$TC/clang/bin" >> "$GITHUB_PATH"
           echo "$TC/rust/bin" >> "$GITHUB_PATH"
           echo "$TC/clang-tools/bin" >> "$GITHUB_PATH"
+          echo "LIBCLANG_PATH=$TC/clang/lib" >> "$GITHUB_ENV"
 
           "$TC/clang/bin/clang" --version | head -n 2
           "$TC/rust/bin/rustc" --version
@@ -277,6 +278,9 @@ jobs:
             KCFLAGS_EXTRA="-mcpu=oryon-1"
             echo "[+] Enabled -mcpu=oryon-1 for SM8850 Oryon v3"
           fi
+
+          # Verify Rust + bindgen + libclang 19.0.1 match before building
+          make O="$OUT" V=1 rustavailable
 
           # Mandatory headers_install first so BakaSU preinit runner compiles cleanly
           echo "[*] Stage 1: headers_install"
