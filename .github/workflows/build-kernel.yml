@@ -242,10 +242,7 @@ jobs:
           rm -f android/abi_gki_protected_exports_* gki/aarch64/abi_gki_protected_exports_*
 
           # Exact KMI-safe custom branding: 6.12.69-android16-6-PrixAndButLup-trangkyanh17-4k
-          cat > scripts/setlocalversion << 'EOF'
-#!/bin/sh
-echo "-android16-6-PrixAndButLup-trangkyanh17"
-EOF
+          printf '#!/bin/sh\necho "-android16-6-PrixAndButLup-trangkyanh17"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
 
           OUT="out"
