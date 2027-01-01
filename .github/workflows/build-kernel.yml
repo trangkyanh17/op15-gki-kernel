@@ -113,7 +113,7 @@ jobs:
           set -euo pipefail
           git clone --depth=1 https://github.com/Bouteillepleine/kernel_patches.git "${{ github.workspace }}/bouteille_patches"
           git clone --depth=1 https://github.com/WildKernels/kernel_patches.git "${{ github.workspace }}/wild_patches"
-          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git "${{ github.workspace }}/AnyKernel3"
+          git clone --depth=1 https://github.com/WildKernels/AnyKernel3.git "${{ github.workspace }}/AnyKernel3"
 
       - name: Setup BakaSU (full git clone + 6.12 KSU_KERNEL_DIR fix)
         working-directory: ${{ github.workspace }}/kernel
@@ -401,6 +401,10 @@ jobs:
           cp "$OUT/kernel-version.txt" "$AK3/kernel-version.txt"
           grep -qx 'PATCH_VBMETA_FLAG=0;' "$AK3/anykernel.sh" \
             || { echo "::error::AnyKernel3 PATCH_VBMETA_FLAG=0 safety guard missing!" >&2; exit 1; }
+          file "$AK3/tools/magiskboot" | grep -q "ARM aarch64" \
+            || { echo "::error::AnyKernel3 tools/magiskboot must be 64-bit ARM aarch64 for SM8850!" >&2; exit 1; }
+          file "$AK3/tools/busybox" | grep -q "ARM aarch64" \
+            || { echo "::error::AnyKernel3 tools/busybox must be 64-bit ARM aarch64 for SM8850!" >&2; exit 1; }
 
           ZIP_NAME="AK3-OP15-6.12.${SUBLEVEL}-android16-6-BakaSU-PrixAndButLup-v1.zip"
           (cd "$AK3" && zip -r9 "$OUT/$ZIP_NAME" ./* -x "*.git*" -x "README.md")
