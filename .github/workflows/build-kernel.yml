@@ -1,0 +1,400 @@
+name: Build OnePlus 15 (SM8850) Full-Topping GKI Kernel (6.12.69-android16-6 + BakaSU)
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply_cves:
+        description: "Apply 0-header-change 6.12 CVE security backports"
+        required: false
+        default: true
+        type: boolean
+      default_adios:
+        description: "Set ADIOS v4.0.0-rc1 as default I/O scheduler"
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: endersonmenezes/free-disk-space@v4
+        with:
+          remove_android: true
+          remove_dotnet: true
+          remove_haskell: true
+          remove_tool_cache: true
+          remove_swap: true
+          remove_packages: "azure-cli google-cloud-cli microsoft-edge-stable google-chrome-stable firefox"
+          remove_packages_one_command: true
+          remove_folders: "/usr/share/swift /usr/share/miniconda /usr/share/az* /usr/local/lib/node_modules /usr/local/share/chromium /usr/local/share/powershell /usr/local/julia /usr/local/aws-cli /usr/local/aws-sam-cli /usr/share/gradle"
+          testing: false
+
+      - name: Setup 16GB swap
+        uses: pierotofy/set-swap-space@master
+        with:
+          swap-size-gb: 16
+
+      - name: Install host build dependencies (including libdw-dev for gendwarfksyms)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            bc bison flex libssl-dev libelf-dev libdw-dev \
+            python3 curl git cpio rsync lz4 zstd perl zip unzip dwarves
+          git config --global user.name "PrixAndButLup"
+          git config --global user.email "prixandbutlup@trangkyanh17.local"
+          git config --global color.ui false
+
+      - name: Fetch exact stock OnePlus 15 AOSP kernel (6.12.69-android16-6 @ 5fd39602326e)
+        run: |
+          set -euo pipefail
+          KERNEL_SHA="5fd39602326ec050bf53ae07528e1fe1ecefb531"
+          mkdir -p "${{ github.workspace }}/kernel/common"
+          URL="https://android.googlesource.com/kernel/common/+archive/${KERNEL_SHA}.tar.gz"
+          for attempt in 1 2 3; do
+            echo "[*] Attempt $attempt: downloading kernel/common @ ${KERNEL_SHA:0:12}"
+            if curl -fsSL --retry 3 --retry-delay 5 "$URL" | tar -xz -C "${{ github.workspace }}/kernel/common"; then
+              break
+            fi
+            [ "$attempt" -lt 3 ] || { echo "::error::Failed to fetch kernel/common"; exit 1; }
+            rm -rf "${{ github.workspace }}/kernel/common"/*
+            sleep 15
+          done
+          SUBLEVEL=$(grep -m1 '^SUBLEVEL =' "${{ github.workspace }}/kernel/common/Makefile" | awk '{print $3}')
+          echo "SUBLEVEL=$SUBLEVEL" >> "$GITHUB_ENV"
+          echo "[+] Fetched exact stock android16-6.12.${SUBLEVEL} (KMI_GENERATION=6)"
+
+      - name: Fetch exact AOSP prebuilts (Clang r536225 + Rust 1.82.0 + bindgen)
+        run: |
+          set -euo pipefail
+          TC="${{ github.workspace }}/toolchains"
+          mkdir -p "$TC/clang" "$TC/rust" "$TC/clang-tools"
+
+          fetch_tar() {
+            local url="$1" dest="$2" label="$3"
+            for attempt in 1 2 3; do
+              echo "[*] Attempt $attempt: fetching $label"
+              rm -rf "$dest" && mkdir -p "$dest"
+              if curl -fsSL --retry 3 --retry-delay 5 "$url" | tar -xz -C "$dest"; then
+                echo "[+] Fetched $label ($(du -sh "$dest" | cut -f1))"
+                return 0
+              fi
+              [ "$attempt" -lt 3 ] || { echo "::error::Failed to fetch $label"; exit 1; }
+              sleep 15
+            done
+          }
+
+          fetch_tar "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r536225.tar.gz" "$TC/clang" "AOSP Clang r536225 (19.0.1)"
+          fetch_tar "https://android.googlesource.com/platform/prebuilts/rust/+archive/refs/heads/main/linux-x86/1.82.0.tar.gz" "$TC/rust" "AOSP Rust 1.82.0"
+          fetch_tar "https://android.googlesource.com/platform/prebuilts/clang-tools/+archive/refs/heads/main/linux-x86.tar.gz" "$TC/clang-tools" "AOSP clang-tools (bindgen)"
+
+          echo "$TC/clang/bin" >> "$GITHUB_PATH"
+          echo "$TC/rust/bin" >> "$GITHUB_PATH"
+          echo "$TC/clang-tools/bin" >> "$GITHUB_PATH"
+
+          "$TC/clang/bin/clang" --version | head -n 2
+          "$TC/rust/bin/rustc" --version
+          "$TC/clang-tools/bin/bindgen" --version
+
+      - name: Clone Patch Ecosystems & AnyKernel3
+        run: |
+          set -euo pipefail
+          git clone --depth=1 https://github.com/Bouteillepleine/kernel_patches.git "${{ github.workspace }}/bouteille_patches"
+          git clone --depth=1 https://github.com/WildKernels/kernel_patches.git "${{ github.workspace }}/wild_patches"
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git "${{ github.workspace }}/AnyKernel3"
+
+      - name: Setup BakaSU (full git clone + 6.12 KSU_KERNEL_DIR fix)
+        working-directory: ${{ github.workspace }}/kernel
+        run: |
+          set -euo pipefail
+          git clone https://github.com/Baka-SU/BakaSU.git -b main BakaSU
+          BAKASU_COMMIT=$(git -C BakaSU rev-parse HEAD)
+          BAKASU_COUNT=$(git -C BakaSU rev-list --count HEAD)
+          echo "BAKASU_COMMIT=$BAKASU_COMMIT" >> "$GITHUB_ENV"
+          echo "[+] BakaSU @ ${BAKASU_COMMIT:0:12} (commits=$BAKASU_COUNT)"
+
+          # 6.12 Kbuild changed $(src) semantics on symlinked drivers/kernelsu
+          sed -i \
+            -e 's|^KSU_KERNEL_DIR := $(srctree)/$(src)$|KSU_KERNEL_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))|' \
+            -e 's|^KSU_KERNEL_DIR := $(src)$|KSU_KERNEL_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))|' \
+            BakaSU/kernel/Kbuild
+
+          ln -s "../../BakaSU/kernel" "common/drivers/kernelsu"
+          grep -q 'obj-$(CONFIG_KSU) += kernelsu/' common/drivers/Makefile || \
+            printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> common/drivers/Makefile
+          grep -q 'source "drivers/kernelsu/Kconfig"' common/drivers/Kconfig || \
+            sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' common/drivers/Kconfig
+
+      - name: Setup SUSFS v2.4.0 (pure simonpunk gki-android16-6.12 @ 6f9e0f80) + Dual-SID avc_spoof
+        run: |
+          set -euo pipefail
+          git clone https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android16-6.12 "${{ github.workspace }}/susfs4ksu"
+          cd "${{ github.workspace }}/susfs4ksu"
+          git checkout 6f9e0f80
+          SUSFS_COMMIT=$(git rev-parse HEAD)
+          echo "SUSFS_COMMIT=$SUSFS_COMMIT" >> "$GITHUB_ENV"
+          echo "[+] SUSFS @ ${SUSFS_COMMIT:0:12} (pure simonpunk gki-android16-6.12)"
+
+          cd "${{ github.workspace }}/kernel/common"
+          cp "${{ github.workspace }}/susfs4ksu/kernel_patches/fs/"* fs/
+          cp "${{ github.workspace }}/susfs4ksu/kernel_patches/include/linux/"* include/linux/
+          cp "${{ github.workspace }}/susfs4ksu/kernel_patches/50_add_susfs_in_gki-android16-6.12.patch" ./
+
+          patch -p1 --forward < 50_add_susfs_in_gki-android16-6.12.patch
+          rm -f 50_add_susfs_in_gki-android16-6.12.patch
+
+          # Dual-SID inline avc_spoof (spoof both u:r:ksu:s0 and u:r:su:s0)
+          patch -p1 --forward --fuzz=0 < "${{ github.workspace }}/patches/avc_spoof_dual_sid_612.patch"
+          echo "[+] SUSFS v2.4.0 + Dual-SID inline avc_spoof applied with 0 rejects"
+
+      - name: Setup Baseband Guard (BBG — BLOCK_BOOT=n for gbl-chainload Mode 1)
+        working-directory: ${{ github.workspace }}/kernel
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-delay 5 https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/main/setup.sh | bash
+          sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' common/security/Kconfig
+          grep -n "baseband_guard" common/security/Kconfig
+
+      - name: Apply Verified Full-Topping 6.12 Patches (BBRv3 v8 + ADIOS + NTSync + CVEs + Sultan + Stealth)
+        working-directory: ${{ github.workspace }}/kernel/common
+        run: |
+          set -euo pipefail
+          BP="${{ github.workspace }}/bouteille_patches/common"
+          WP="${{ github.workspace }}/wild_patches/common"
+          LP="${{ github.workspace }}/patches"
+
+          echo "[*] 1/6: Networking (0-struct-change BBRv3 v8 + TFO=3 + slow_start_after_idle=0)"
+          patch -p1 --forward < "$BP/bbrv3/0001-net-tcp-backport-BBRv3-to-android16-6.12.patch"
+          patch -p1 --forward < "$BP/bbrv3/0002-net-tcp-bbr3-add-debugfs-diagnostics-and-runtime-tunables.patch"
+          patch -p1 --forward < "$BP/bbrv3/0003-net-tcp-bbr3-own-the-private-ctx-per-socket-6.12.patch"
+          patch -p1 --forward --fuzz=0 < "$LP/tcp_tfo3_no_idle_ss_612.patch"
+
+          echo "[*] 2/6: Storage (ADIOS v4.0.0-rc1 for UFS 4.1)"
+          patch -p1 --forward < "$WP/adios/adios_ioscheduler_6.12.patch"
+
+          echo "[*] 3/6: Gaming (Full NTSync 6.14 backport)"
+          patch -p1 --forward < "$BP/ntsync/ntsync_compat_android16-6.12.patch"
+          patch -p1 --forward < "$BP/ntsync/ntsync_base.patch"
+
+          echo "[*] 4/6: Sultan 0-ABI-drift micro-optimizations"
+          patch -p1 --forward < "$WP/kernfs_stackbuf_6.12.patch"
+          patch -p1 --forward < "$WP/clear_page_16bytes_align.patch"
+          patch -p1 --forward -F 3 < "$WP/avoid_extra_s2idle_wake_attempts.patch"
+
+          echo "[*] 5/6: Stealth (IKCFG clean_config.sed + /proc/net/unix filter + unicode_bypass_fix)"
+          cp "${{ github.workspace }}/scripts/clean_config.sed" kernel/clean_config.sed
+          patch -p1 --forward --fuzz=0 < "$LP/strip_config_data_612.patch"
+          patch -p1 --forward --fuzz=0 < "$LP/hide_proc_net_unix_612.patch"
+          patch -p1 --forward < "$BP/unicode_bypass_fix_6.1+.patch"
+
+          echo "[*] 6/6: 0-Header-Change 6.12 CVE Security Backports"
+          if [ "${{ inputs.apply_cves != false }}" = "true" ] && [ -d "$BP/cve/6.12" ]; then
+            APPLIED_CVES=0
+            SKIPPED_HDR=0
+            for p in "$BP/cve/6.12/"*.patch; do
+              [ -f "$p" ] || continue
+              # Skip any CVE patch touching include/ headers to guarantee 0 GENDWARFKSYMS CRC drift
+              if grep -qE '^(\+\+\+|---) [ab]/include/' "$p"; then
+                SKIPPED_HDR=$((SKIPPED_HDR + 1))
+                continue
+              fi
+              if patch -p1 -R --dry-run -s -f -F0 < "$p" >/dev/null 2>&1; then
+                continue
+              fi
+              if patch -p1 --dry-run -s -f -F0 < "$p" >/dev/null 2>&1; then
+                patch -p1 -s -f -F0 --no-backup-if-mismatch < "$p"
+                echo "  [+] Applied CVE: $(basename "$p")"
+                APPLIED_CVES=$((APPLIED_CVES + 1))
+              fi
+            done
+            echo "[+] Applied $APPLIED_CVES 0-header-change CVE backports (skipped $SKIPPED_HDR header-touching CVEs)"
+          fi
+
+          REJS=$(find . -name '*.rej')
+          if [ -n "$REJS" ]; then
+            echo "::error::Patch rejects detected: $REJS" >&2
+            exit 1
+          fi
+          echo "[+] All OnePlus 15 6.12.69 patches applied cleanly with 0 rejects!"
+
+      - name: Apply Branding, Config Fragment & Build Kernel (6.12.69-android16-6)
+        working-directory: ${{ github.workspace }}/kernel/common
+        env:
+          ARCH: arm64
+          LLVM: "1"
+          LLVM_IAS: "1"
+          KBUILD_BUILD_USER: PrixAndButLup
+          KBUILD_BUILD_HOST: trangkyanh17
+          KBUILD_BUILD_VERSION: "1"
+          KBUILD_BUILD_TIMESTAMP: "Thu Sep 17 08:57:15 UTC 2026"
+          KBUILD_GENDWARFKSYMS_STABLE: "1"
+        run: |
+          set -euo pipefail
+
+          # Remove protected exports lists (standard GKI custom kernel hygiene)
+          rm -f android/abi_gki_protected_exports_* gki/aarch64/abi_gki_protected_exports_*
+
+          # Exact KMI-safe custom branding: 6.12.69-android16-6-PrixAndButLup-trangkyanh17-4k
+          cat > scripts/setlocalversion << 'EOF'
+#!/bin/sh
+echo "-android16-6-PrixAndButLup-trangkyanh17"
+EOF
+          chmod +x scripts/setlocalversion
+
+          OUT="out"
+          mkdir -p "$OUT"
+
+          # Generate base gki_defconfig then merge our OP15 full-topping fragment
+          make O="$OUT" gki_defconfig
+          cp "${{ github.workspace }}/config/op15-6.12-full-topping.fragment" "$OUT/op15.fragment"
+          if [ "${{ inputs.default_adios == false }}" = "true" ]; then
+            sed -i 's|^CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y$|# CONFIG_MQ_IOSCHED_DEFAULT_ADIOS is not set|' "$OUT/op15.fragment"
+          fi
+          scripts/kconfig/merge_config.sh -m -O "$OUT" "$OUT/.config" "$OUT/op15.fragment"
+          make O="$OUT" olddefconfig
+
+          # Optional Oryon-1 CPU tuning if clang-r536225 supports it
+          KCFLAGS_EXTRA=""
+          if echo 'int main(void){return 0;}' | clang -mcpu=oryon-1 --target=aarch64-linux-gnu -fsyntax-only -x c - >/dev/null 2>&1; then
+            KCFLAGS_EXTRA="-mcpu=oryon-1"
+            echo "[+] Enabled -mcpu=oryon-1 for SM8850 Oryon v3"
+          fi
+
+          # Mandatory headers_install first so BakaSU preinit runner compiles cleanly
+          echo "[*] Stage 1: headers_install"
+          make -j"$(nproc)" O="$OUT" headers_install
+
+          echo "[*] Stage 2: Building Image + modules (for full GENDWARFKSYMS Module.symvers)"
+          make -j"$(nproc)" O="$OUT" KCFLAGS="$KCFLAGS_EXTRA" Image modules
+
+          ls -lh "$OUT/arch/arm64/boot/Image" "$OUT/Module.symvers"
+
+      - name: Gate 1 — Strict OnePlus 15 (6.12.69-android16-6) .config Safety Gate
+        run: |
+          set -euo pipefail
+          CFG="${{ github.workspace }}/kernel/common/out/.config"
+          [ -f "$CFG" ] || { echo "::error::Missing $CFG" >&2; exit 1; }
+
+          check_on() {
+            grep -qx "$1" "$CFG" || { echo "::error::Expected $1 in final .config" >&2; exit 1; }
+          }
+          check_off() {
+            if grep -qE "^${1}=(y|m)$" "$CFG"; then
+              echo "::error::FORBIDDEN option $1 is enabled in final .config!" >&2
+              exit 1
+            fi
+          }
+
+          # Must stay =m (OPlus vendor_dlkm/zram.ko + system_dlkm invariants)
+          check_on "CONFIG_ZRAM=m"
+          check_on "CONFIG_ZSMALLOC=m"
+
+          # Must stay OFF (strict kCFI + gbl-chainload Mode 1 + BakaSU SUSFS invariants)
+          check_off CONFIG_CFI_PERMISSIVE
+          check_off CONFIG_KPM
+          check_off CONFIG_KSU_DEBUG
+          check_off CONFIG_KSU_TRACEPOINT_HOOK
+          check_off CONFIG_KSU_MANUAL_HOOK
+          check_off CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
+          check_off CONFIG_BBG_BLOCK_BOOT
+          check_off CONFIG_BBG_BLOCK_RECOVERY
+          check_off CONFIG_LTO_CLANG_FULL
+          check_off CONFIG_LTO_CLANG_THIN
+          check_off CONFIG_SYSVIPC
+
+          # Must stay ON (OP15 GENDWARFKSYMS + KASAN/AllocProf + Stack)
+          check_on "CONFIG_LTO_NONE=y"
+          check_on "CONFIG_CFI_CLANG=y"
+          check_on "CONFIG_MODVERSIONS=y"
+          check_on "CONFIG_GENDWARFKSYMS=y"
+          check_on "CONFIG_KASAN=y"
+          check_on "CONFIG_MEM_ALLOC_PROFILING=y"
+          check_on "CONFIG_CFS_BANDWIDTH=y"
+          check_on "CONFIG_LRU_GEN=y"
+          check_on "CONFIG_HZ_250=y"
+          check_on "CONFIG_ARM64_4K_PAGES=y"
+          check_on "CONFIG_KPROBES=y"
+          check_on "CONFIG_KALLSYMS_ALL=y"
+          check_on "CONFIG_HEADERS_INSTALL=y"
+          check_on "CONFIG_KSU=y"
+          check_on "CONFIG_KSU_MULTI_MANAGER_SUPPORT=y"
+          check_on "CONFIG_KSU_SUSFS=y"
+          check_on "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y"
+          check_on "CONFIG_BBG=y"
+          check_on "CONFIG_TCP_CONG_BBR3=y"
+          check_on 'CONFIG_DEFAULT_TCP_CONG="bbr3"'
+          check_on "CONFIG_NET_SCH_FQ=y"
+          check_on "CONFIG_NET_SCH_CAKE=y"
+          check_on "CONFIG_NET_SCH_FQ_PIE=y"
+          check_on "CONFIG_MQ_IOSCHED_ADIOS=y"
+          check_on "CONFIG_NTSYNC=y"
+          check_on "CONFIG_NTFS3_FS=y"
+          check_on "CONFIG_INPUT_JOYDEV=y"
+
+          echo "[+] Gate 1 (OnePlus 15 .config Safety Gate) PASSED!"
+
+      - name: Gate 2 — Mandatory 0-CRC-Drift ABI Gate (4,947 real OPlus 6.12-GEN6 symbols)
+        run: |
+          set -euo pipefail
+          mkdir -p "${{ github.workspace }}/out-artifacts"
+          python3 "${{ github.workspace }}/scripts/verify_kmi_gen6.py" \
+            "${{ github.workspace }}/kernel/common/out/Module.symvers" \
+            "${{ github.workspace }}/kmi/OPlus-6.12-GEN6.tsv" \
+            "${{ github.workspace }}/out-artifacts/abi-gate.txt"
+
+      - name: Gate 3 & 4 — Branding Gate, IKCFG Stealth Gate & AnyKernel3 Packaging
+        run: |
+          set -euo pipefail
+          OUT="${{ github.workspace }}/out-artifacts"
+          KOUT="${{ github.workspace }}/kernel/common/out"
+          mkdir -p "$OUT"
+
+          cp "$KOUT/arch/arm64/boot/Image" "$OUT/Image"
+          cp "$KOUT/.config" "$OUT/built.config"
+          cp "$KOUT/Module.symvers" "$OUT/Module.symvers"
+
+          # Gate 3: Branding Gate
+          (strings "$OUT/Image" | grep -m1 'Linux version 6.12.') > "$OUT/kernel-version.txt" || true
+          cat "$OUT/kernel-version.txt"
+          grep -q "Linux version 6.12.${SUBLEVEL}-android16-6-PrixAndButLup-trangkyanh17-4k (PrixAndButLup@trangkyanh17)" "$OUT/kernel-version.txt" \
+            || { echo "::error::Gate 3 Branding Gate FAILED!" >&2; exit 1; }
+          echo "[+] Gate 3 (Branding Gate) PASSED!"
+
+          # Gate 4: IKCFG Stealth Gate
+          python3 "${{ github.workspace }}/scripts/verify_ikcfg_stealth.py" "$OUT/Image"
+
+          # Binary feature sanity checks
+          grep -qa "jdwp-control" "$OUT/Image" || { echo "::error::Missing jdwp-control /proc/net/unix filter" >&2; exit 1; }
+          grep -qa "u:r:su:s0" "$OUT/Image" || { echo "::error::Missing Dual-SID avc_spoof marker" >&2; exit 1; }
+          echo "[+] Verified /proc/net/unix filter & Dual-SID avc_spoof in Image"
+
+          # Package AnyKernel3 (PATCH_VBMETA_FLAG=0 for gbl-chainload Mode 1 safety)
+          AK3="${{ github.workspace }}/AnyKernel3"
+          cp "${{ github.workspace }}/anykernel3/anykernel.sh" "$AK3/anykernel.sh"
+          cp "$OUT/Image" "$AK3/Image"
+          cp "$OUT/abi-gate.txt" "$AK3/abi-gate.txt"
+          cp "$OUT/kernel-version.txt" "$AK3/kernel-version.txt"
+          grep -qx 'PATCH_VBMETA_FLAG=0;' "$AK3/anykernel.sh" \
+            || { echo "::error::AnyKernel3 PATCH_VBMETA_FLAG=0 safety guard missing!" >&2; exit 1; }
+
+          ZIP_NAME="AK3-OP15-6.12.${SUBLEVEL}-android16-6-BakaSU-PrixAndButLup-v1.zip"
+          (cd "$AK3" && zip -r9 "$OUT/$ZIP_NAME" ./* -x "*.git*" -x "README.md")
+          sha256sum "$OUT/$ZIP_NAME" "$OUT/Image" > "$OUT/SHA256SUMS.txt"
+          cat "$OUT/SHA256SUMS.txt"
+          ls -lh "$OUT"
+
+      - name: Upload Kernel & AnyKernel3 Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: op15-6.12.${{ env.SUBLEVEL }}-bakasu-PrixAndButLup-v1
+          path: ${{ github.workspace }}/out-artifacts/
+          if-no-files-found: warn
+          compression-level: 6

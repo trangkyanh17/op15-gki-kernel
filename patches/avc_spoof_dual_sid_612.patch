@@ -1,0 +1,12 @@
+--- a/security/selinux/avc.c
++++ b/security/selinux/avc.c
+@@ -719,7 +719,8 @@ static void avc_audit_post_callback(struct audit_buffer *ab, void *a)
+ 				     &tcontext_len);
+ #ifdef CONFIG_KSU_SUSFS
+ 	if (static_branch_likely(&susfs_is_avc_log_spoofing_enabled)) {
+-		if (unlikely(sad->tsid == susfs_ksu_sid)) {
++		if (unlikely(sad->tsid == susfs_ksu_sid ||
++			     (!rc && tcontext && !strcmp(tcontext, "u:r:su:s0")))) {
+ 			if (rc)
+ 				audit_log_format(ab, " tsid=%d", susfs_priv_app_sid);
+ 			else

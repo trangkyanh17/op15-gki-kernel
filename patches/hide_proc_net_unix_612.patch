@@ -1,0 +1,48 @@
+--- a/net/unix/af_unix.c
++++ b/net/unix/af_unix.c
+@@ -117,6 +117,9 @@
+ #include <linux/file.h>
+ #include <linux/btf_ids.h>
+ #include <linux/bpf-cgroup.h>
++#ifdef CONFIG_KSU_SUSFS
++#include <linux/susfs_def.h>
++#endif
+ 
+ static atomic_long_t unix_nr_socks;
+ static struct hlist_head bsd_socket_buckets[UNIX_HASH_SIZE / 2];
+@@ -3425,6 +3428,35 @@ static int unix_seq_show(struct seq_file *seq, void *v)
+ 		struct sock *s = v;
+ 		struct unix_sock *u = unix_sk(s);
+ 		unix_state_lock(s);
++#ifdef CONFIG_KSU_SUSFS
++		if (unlikely(u->addr && susfs_is_current_app_uid())) {
++			int ulen = u->addr->len -
++				   offsetof(struct sockaddr_un, sun_path);
++			const char *upath = u->addr->name->sun_path;
++
++			if (ulen > 0 && upath[0]) {
++				if (upath[ulen - 1] == '\0')
++					ulen--;
++				if ((ulen == (int)(sizeof("/dev/socket/adbd") - 1) &&
++				     !memcmp(upath, "/dev/socket/adbd",
++					     sizeof("/dev/socket/adbd") - 1)) ||
++				    (ulen >= (int)(sizeof("/data/adb/") - 1) &&
++				     !memcmp(upath, "/data/adb/",
++					     sizeof("/data/adb/") - 1))) {
++					unix_state_unlock(s);
++					return 0;
++				}
++			} else if (ulen >= 1 + (int)(sizeof("jdwp-control") - 1) &&
++				   !upath[0] &&
++				   !memcmp(upath + 1, "jdwp-control",
++					   sizeof("jdwp-control") - 1) &&
++				   (ulen == 1 + (int)(sizeof("jdwp-control") - 1) ||
++				    upath[1 + sizeof("jdwp-control") - 1] == '\0')) {
++				unix_state_unlock(s);
++				return 0;
++			}
++		}
++#endif
+ 
+ 		seq_printf(seq, "%pK: %08X %08X %08X %04X %02X %5lu",
+ 			s,
