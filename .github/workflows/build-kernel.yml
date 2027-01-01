@@ -91,9 +91,13 @@ jobs:
             done
           }
 
-          fetch_tar "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r536225.tar.gz" "$TC/clang" "AOSP Clang r536225 (19.0.1)"
-          fetch_tar "https://android.googlesource.com/platform/prebuilts/rust/+archive/refs/heads/main/linux-x86/1.82.0.tar.gz" "$TC/rust" "AOSP Rust 1.82.0"
-          fetch_tar "https://android.googlesource.com/platform/prebuilts/clang-tools/+archive/refs/heads/main/linux-x86.tar.gz" "$TC/clang-tools" "AOSP clang-tools (bindgen)"
+          fetch_tar "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r536225.tar.gz" "$TC/clang" "AOSP Clang r536225 (19.0.1)" &
+          PID_CLANG=$!
+          fetch_tar "https://android.googlesource.com/platform/prebuilts/rust/+archive/refs/heads/main/linux-x86/1.82.0.tar.gz" "$TC/rust" "AOSP Rust 1.82.0" &
+          PID_RUST=$!
+          fetch_tar "https://android.googlesource.com/platform/prebuilts/clang-tools/+archive/refs/heads/main/linux-x86.tar.gz" "$TC/clang-tools" "AOSP clang-tools (bindgen)" &
+          PID_TOOLS=$!
+          wait "$PID_CLANG" "$PID_RUST" "$PID_TOOLS"
 
           echo "$TC/clang/bin" >> "$GITHUB_PATH"
           echo "$TC/rust/bin" >> "$GITHUB_PATH"
@@ -190,7 +194,8 @@ jobs:
           echo "[*] 2/6: Storage (ADIOS v4.0.0-rc1 for UFS 4.1)"
           patch -p1 --forward < "$WP/adios/adios_ioscheduler_6.12.patch"
 
-          echo "[*] 3/6: Gaming (Full NTSync 6.14 backport)"
+          echo "[*] 3/6: Gaming (Full NTSync 6.14 backport — replace incomplete 6.12 stub)"
+          rm -f include/uapi/linux/ntsync.h drivers/misc/ntsync.c
           patch -p1 --forward < "$BP/ntsync/ntsync_compat_android16-6.12.patch"
           patch -p1 --forward < "$BP/ntsync/ntsync_base.patch"
 
@@ -199,11 +204,10 @@ jobs:
           patch -p1 --forward < "$WP/clear_page_16bytes_align.patch"
           patch -p1 --forward -F 3 < "$WP/avoid_extra_s2idle_wake_attempts.patch"
 
-          echo "[*] 5/6: Stealth (IKCFG clean_config.sed + /proc/net/unix filter + unicode_bypass_fix)"
+          echo "[*] 5/6: Stealth (IKCFG clean_config.sed + /proc/net/unix filter)"
           cp "${{ github.workspace }}/scripts/clean_config.sed" kernel/clean_config.sed
           patch -p1 --forward --fuzz=0 < "$LP/strip_config_data_612.patch"
           patch -p1 --forward --fuzz=0 < "$LP/hide_proc_net_unix_612.patch"
-          patch -p1 --forward < "$BP/unicode_bypass_fix_6.1+.patch"
 
           echo "[*] 6/6: 0-Header-Change 6.12 CVE Security Backports"
           if [ "${{ inputs.apply_cves != false }}" = "true" ] && [ -d "$BP/cve/6.12" ]; then
