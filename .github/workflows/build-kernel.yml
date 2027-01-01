@@ -286,10 +286,10 @@ jobs:
           echo "[*] Stage 1: headers_install"
           make -j"$(nproc)" O="$OUT" headers_install
 
-          echo "[*] Stage 2: Building Image + modules (for full GENDWARFKSYMS Module.symvers)"
-          make -j"$(nproc)" O="$OUT" KCFLAGS="$KCFLAGS_EXTRA" Image modules
+          echo "[*] Stage 2: Building Image (generates vmlinux + vmlinux.symvers with GENDWARFKSYMS CRCs)"
+          make -j"$(nproc)" O="$OUT" KCFLAGS="$KCFLAGS_EXTRA" Image
 
-          ls -lh "$OUT/arch/arm64/boot/Image" "$OUT/Module.symvers"
+          ls -lh "$OUT/arch/arm64/boot/Image" "$OUT/vmlinux.symvers"
 
       - name: Gate 1 — Strict OnePlus 15 (6.12.69-android16-6) .config Safety Gate
         run: |
@@ -359,8 +359,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "${{ github.workspace }}/out-artifacts"
+          SYMVERS="${{ github.workspace }}/kernel/common/out/vmlinux.symvers"
+          [ -s "$SYMVERS" ] || SYMVERS="${{ github.workspace }}/kernel/common/out/Module.symvers"
           python3 "${{ github.workspace }}/scripts/verify_kmi_gen6.py" \
-            "${{ github.workspace }}/kernel/common/out/Module.symvers" \
+            "$SYMVERS" \
             "${{ github.workspace }}/kmi/OPlus-6.12-GEN6.tsv" \
             "${{ github.workspace }}/out-artifacts/abi-gate.txt"
 
@@ -373,7 +375,11 @@ jobs:
 
           cp "$KOUT/arch/arm64/boot/Image" "$OUT/Image"
           cp "$KOUT/.config" "$OUT/built.config"
-          cp "$KOUT/Module.symvers" "$OUT/Module.symvers"
+          if [ -f "$KOUT/vmlinux.symvers" ]; then
+            cp "$KOUT/vmlinux.symvers" "$OUT/vmlinux.symvers"
+          elif [ -f "$KOUT/Module.symvers" ]; then
+            cp "$KOUT/Module.symvers" "$OUT/Module.symvers"
+          fi
 
           # Gate 3: Branding Gate
           (strings "$OUT/Image" | grep -m1 'Linux version 6.12.') > "$OUT/kernel-version.txt" || true
