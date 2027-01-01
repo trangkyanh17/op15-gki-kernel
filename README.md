@@ -15,5 +15,5 @@ Custom GKI kernel built from exact stock AOSP `android16-6.12` commit `5fd396023
 ## 4 Mandatory CI Gates
 1. **Gate 1 (`.config Safety`):** Enforces OnePlus 15 invariants (`CONFIG_ZRAM=m`, `CONFIG_ZSMALLOC=m`, `CONFIG_KASAN=y`, `CONFIG_MEM_ALLOC_PROFILING=y`, `CONFIG_CFI_CLANG=y`, `CONFIG_CFI_PERMISSIVE=n`, `CONFIG_GENDWARFKSYMS=y`, `CONFIG_BBG_BLOCK_BOOT=n`, `CONFIG_KPM=n`).
 2. **Gate 2 (`0-CRC ABI Gate`):** Verifies **4,947 / 4,947** real OPlus `6.12-GEN6` KMI symbol CRCs (`kmi/OPlus-6.12-GEN6.tsv`) with **0 missing & 0 CRC drift**.
-3. **Gate 3 (`Branding Gate`):** Verifies `6.12.69-android16-6-PrixAndButLup-trangkyanh17-4k (PrixAndButLup@trangkyanh17)`.
+3. **Gate 3 (`Branding Gate`):** Verifies `6.12.69-PrixAndButLup-trangkyanh17 (PrixAndButLup@trangkyanh17)`.
 4. **Gate 4 (`IKCFG Stealth Gate`):** Verifies `0` leaked custom symbols/comments and exact stock `CONFIG_LSM` inside embedded `/proc/config.gz`.

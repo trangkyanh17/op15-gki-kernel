@@ -381,7 +381,7 @@ jobs:
           # Gate 3: Branding Gate
           (strings "$OUT/Image" | grep -m1 'Linux version 6.12.') > "$OUT/kernel-version.txt" || true
           cat "$OUT/kernel-version.txt"
-          grep -q "Linux version 6.12.${SUBLEVEL}-android16-6-PrixAndButLup-trangkyanh17-4k (PrixAndButLup@trangkyanh17)" "$OUT/kernel-version.txt" \
+          grep -q "Linux version 6.12.${SUBLEVEL}-PrixAndButLup-trangkyanh17 (PrixAndButLup@trangkyanh17)" "$OUT/kernel-version.txt" \
             || { echo "::error::Gate 3 Branding Gate FAILED!" >&2; exit 1; }
           echo "[+] Gate 3 (Branding Gate) PASSED!"
 
@@ -406,7 +406,7 @@ jobs:
           file "$AK3/tools/busybox" | grep -q "ARM aarch64" \
             || { echo "::error::AnyKernel3 tools/busybox must be 64-bit ARM aarch64 for SM8850!" >&2; exit 1; }
 
-          ZIP_NAME="AK3-OP15-6.12.${SUBLEVEL}-android16-6-BakaSU-PrixAndButLup-v1.zip"
+          ZIP_NAME="AK3-OP15-6.12.${SUBLEVEL}-PrixAndButLup-trangkyanh17-v1.1.zip"
           (cd "$AK3" && zip -r9 "$OUT/$ZIP_NAME" ./* -x "*.git*" -x "README.md")
           sha256sum "$OUT/$ZIP_NAME" "$OUT/Image" > "$OUT/SHA256SUMS.txt"
           cat "$OUT/SHA256SUMS.txt"
@@ -416,7 +416,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: op15-6.12.${{ env.SUBLEVEL }}-bakasu-PrixAndButLup-v1
+          name: op15-6.12.${{ env.SUBLEVEL }}-PrixAndButLup-v1.1
           path: ${{ github.workspace }}/out-artifacts/
           if-no-files-found: warn
           compression-level: 6

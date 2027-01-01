@@ -4,11 +4,11 @@
 # Stack: BakaSU (main, built-in SUSFS v2.4.0) + #4148 + Dual-SID avc_spoof
 #        + Baseband-guard (BLOCK_BOOT=n) + BBRv3 (0-struct-change) + ADIOS
 #        + NTSync + 44 CVE backports + Sultan micro-opts + IKCFG/unix stealth
-# Branding: 6.12.69-android16-6-PrixAndButLup-trangkyanh17-4k (PrixAndButLup@trangkyanh17)
+# Branding: 6.12.69-PrixAndButLup-trangkyanh17 (PrixAndButLup@trangkyanh17)
 # =============================================================================
 
-# --- Branding & Stock 4K KMI Suffix ---
-CONFIG_LOCALVERSION="-android16-6-PrixAndButLup-trangkyanh17-4k"
+# --- Branding ---
+CONFIG_LOCALVERSION="-PrixAndButLup-trangkyanh17"
 # CONFIG_LOCALVERSION_AUTO is not set
 
 # --- HARD ONEPLUS 15 (6.12.69-android16-6) INVARIANTS (NEVER VIOLATE) ---
