@@ -201,7 +201,6 @@ jobs:
 
           echo "[*] 4/6: Sultan 0-ABI-drift micro-optimizations"
           patch -p1 --forward < "$WP/kernfs_stackbuf_6.12.patch"
-          patch -p1 --forward < "$WP/clear_page_16bytes_align.patch"
           patch -p1 --forward -F 3 < "$WP/avoid_extra_s2idle_wake_attempts.patch"
 
           echo "[*] 5/6: Stealth (IKCFG clean_config.sed + /proc/net/unix filter)"
