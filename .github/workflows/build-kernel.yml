@@ -147,7 +147,18 @@ jobs:
           cp "${{ github.workspace }}/susfs4ksu/kernel_patches/include/linux/"* include/linux/
           cp "${{ github.workspace }}/susfs4ksu/kernel_patches/50_add_susfs_in_gki-android16-6.12.patch" ./
 
-          patch -p1 --forward < 50_add_susfs_in_gki-android16-6.12.patch
+          if ! patch -p1 --forward < 50_add_susfs_in_gki-android16-6.12.patch; then
+            if [ -f fs/proc/task_mmu.c.rej ] && grep -q 'show_smaps_rollup' fs/proc/task_mmu.c.rej \
+               && patch -p1 --forward --fuzz=0 < "${{ github.workspace }}/patches/susfs_task_mmu_smaps_rollup_61269.patch"; then
+              rm -f fs/proc/task_mmu.c.rej
+              echo "[+] Resolved expected 6.12.69 fs/proc/task_mmu.c show_smaps_rollup reject"
+            fi
+            LEFTOVERS=$(find . -name '*.rej')
+            if [ -n "$LEFTOVERS" ]; then
+              echo "::error::Unexpected SUSFS rejects: $LEFTOVERS" >&2
+              exit 1
+            fi
+          fi
           rm -f 50_add_susfs_in_gki-android16-6.12.patch
 
           # Dual-SID inline avc_spoof (spoof both u:r:ksu:s0 and u:r:su:s0)
