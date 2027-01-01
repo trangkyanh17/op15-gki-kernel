@@ -250,15 +250,12 @@ jobs:
           KBUILD_BUILD_VERSION: "1"
           KBUILD_BUILD_TIMESTAMP: "Thu Sep 17 08:57:15 UTC 2026"
           KBUILD_GENDWARFKSYMS_STABLE: "1"
+          LOCALVERSION: ""
         run: |
           set -euo pipefail
 
           # Remove protected exports lists (standard GKI custom kernel hygiene)
           rm -f android/abi_gki_protected_exports_* gki/aarch64/abi_gki_protected_exports_*
-
-          # Exact KMI-safe custom branding: 6.12.69-android16-6-PrixAndButLup-trangkyanh17-4k
-          printf '#!/bin/sh\necho "-android16-6-PrixAndButLup-trangkyanh17"\n' > scripts/setlocalversion
-          chmod +x scripts/setlocalversion
 
           OUT="out"
           mkdir -p "$OUT"

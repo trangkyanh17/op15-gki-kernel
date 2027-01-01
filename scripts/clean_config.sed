@@ -16,3 +16,4 @@
 /^CONFIG_LSM=/s|baseband_guard,||g
 /^CONFIG_LSM=/s|"baseband_guard"|""|g
 s|^CONFIG_DEFAULT_TCP_CONG="bbr3"$|CONFIG_DEFAULT_TCP_CONG="cubic"|
+s|^CONFIG_LOCALVERSION=".*-4k"$|CONFIG_LOCALVERSION="-4k"|

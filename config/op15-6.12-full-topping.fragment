@@ -8,7 +8,7 @@
 # =============================================================================
 
 # --- Branding & Stock 4K KMI Suffix ---
-CONFIG_LOCALVERSION="-4k"
+CONFIG_LOCALVERSION="-android16-6-PrixAndButLup-trangkyanh17-4k"
 # CONFIG_LOCALVERSION_AUTO is not set
 
 # --- HARD ONEPLUS 15 (6.12.69-android16-6) INVARIANTS (NEVER VIOLATE) ---
