@@ -1,0 +1,10 @@
+--- a/net/ipv4/netfilter.c	2027-01-02 12:27:00.954922738 +0700
++++ b/net/ipv4/netfilter.c	2027-01-02 12:27:00.954989939 +0700
+@@ -49,6 +49,7 @@
+ 	fl4.flowi4_l3mdev = l3mdev_master_ifindex(dev);
+ 	fl4.flowi4_mark = skb->mark;
+ 	fl4.flowi4_flags = flags;
++	fl4.flowi4_uid = sock_net_uid(net, sk);
+ 	fib4_rules_early_flow_dissect(net, skb, &fl4, &flkeys);
+ 	rt = ip_route_output_key(net, &fl4);
+ 	if (IS_ERR(rt))

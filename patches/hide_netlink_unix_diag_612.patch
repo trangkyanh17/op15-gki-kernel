@@ -1,0 +1,76 @@
+--- a/net/unix/diag.c	2027-01-02 12:27:01.365206173 +0700
++++ b/net/unix/diag.c	2027-01-02 12:27:01.365282426 +0700
+@@ -8,6 +8,48 @@
+ #include <linux/uidgid.h>
+ #include <net/netlink.h>
+ #include <net/af_unix.h>
++#ifdef CONFIG_KSU_SUSFS
++#include <linux/susfs_def.h>
++
++static bool unix_diag_is_hidden_sock(struct sock *sk)
++{
++	struct unix_address *addr;
++	const char *upath;
++	int ulen;
++	bool hidden = false;
++
++	if (!susfs_is_current_app_uid())
++		return false;
++	unix_state_lock(sk);
++	addr = unix_sk(sk)->addr;
++	if (addr && addr->len > offsetof(struct sockaddr_un, sun_path)) {
++		ulen = addr->len - offsetof(struct sockaddr_un, sun_path);
++		upath = addr->name->sun_path;
++		if (upath[0]) {
++			if (upath[ulen - 1] == '\0')
++				ulen--;
++			if ((ulen == (int)(sizeof("/dev/socket/adbd") - 1) &&
++			     !memcmp(upath, "/dev/socket/adbd",
++				     sizeof("/dev/socket/adbd") - 1)) ||
++			    (ulen >= (int)(sizeof("/data/adb/") - 1) &&
++			     !memcmp(upath, "/data/adb/",
++				     sizeof("/data/adb/") - 1)))
++				hidden = true;
++		} else {
++			const int jlen = sizeof("jdwp-control") - 1;
++			if ((ulen >= 1 + jlen &&
++			     !memcmp(upath + 1, "jdwp-control", jlen) &&
++			     (ulen == 1 + jlen || upath[1 + jlen] == '\0')) ||
++			    (ulen >= 1 + (int)(sizeof("/data/adb/") - 1) &&
++			     !memcmp(upath + 1, "/data/adb/",
++				     sizeof("/data/adb/") - 1)))
++				hidden = true;
++		}
++	}
++	unix_state_unlock(sk);
++	return hidden;
++}
++#endif
+ #include <net/tcp_states.h>
+ #include <net/sock.h>
+ 
+@@ -196,6 +238,11 @@
+ 			if (!sk_ino)
+ 				goto next;
+ 
++#ifdef CONFIG_KSU_SUSFS
++			if (unlikely(unix_diag_is_hidden_sock(sk)))
++				goto next;
++#endif
++
+ 			if (sk_diag_fill(sk, skb, req, sk_user_ns(skb->sk),
+ 					 NETLINK_CB(cb->skb).portid,
+ 					 cb->nlh->nlmsg_seq,
+@@ -252,6 +299,12 @@
+ 	err = -ENOENT;
+ 	if (sk == NULL)
+ 		goto out_nosk;
++#ifdef CONFIG_KSU_SUSFS
++	if (unlikely(unix_diag_is_hidden_sock(sk))) {
++		sock_put(sk);
++		goto out_nosk;
++	}
++#endif
+ 
+ 	err = sock_diag_check_cookie(sk, req->udiag_cookie);
+ 	if (err)

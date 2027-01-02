@@ -1,0 +1,14 @@
+diff --git a/mm/vmscan.c b/mm/vmscan.c
+index 5fac327..2346f7b 100644
+--- a/mm/vmscan.c
++++ b/mm/vmscan.c
+@@ -5798,6 +5798,9 @@ static int run_aging(struct lruvec *lruvec, unsigned long seq,
+ {
+ 	DEFINE_MAX_SEQ(lruvec);
+ 
++	if (seq < max_seq)
++		return 0;
++
+ 	if (seq > max_seq)
+ 		return -EINVAL;
+ 

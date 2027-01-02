@@ -1,0 +1,25 @@
+diff --git a/mm/memcontrol-v1.c b/mm/memcontrol-v1.c
+index 20a93a5e7951..3f045ff9b7aa 100644
+--- a/mm/memcontrol-v1.c
++++ b/mm/memcontrol-v1.c
+@@ -1540,6 +1540,10 @@ void memcg1_commit_charge(struct folio *folio, struct mem_cgroup *memcg)
+ {
+ 	unsigned long flags;
+ 
++	/* Page events, thresholds and soft limits only exist on cgroup v1 */
++	if (cgroup_subsys_on_dfl(memory_cgrp_subsys))
++		return;
++
+ 	local_irq_save(flags);
+ 	memcg1_charge_statistics(memcg, folio_nr_pages(folio));
+ 	memcg1_check_events(memcg, folio_nid(folio));
+@@ -1577,6 +1581,9 @@ void memcg1_uncharge_batch(struct mem_cgroup *memcg, unsigned long pgpgout,
+ {
+ 	unsigned long flags;
+ 
++	if (cgroup_subsys_on_dfl(memory_cgrp_subsys))
++		return;
++
+ 	local_irq_save(flags);
+ 	__count_memcg_events(memcg, PGPGOUT, pgpgout);
+ 	__this_cpu_add(memcg->events_percpu->nr_page_events, nr_memory);

@@ -1,0 +1,14 @@
+--- a/scripts/link-vmlinux.sh	2027-01-02 12:27:00.626443925 +0700
++++ b/scripts/link-vmlinux.sh	2027-01-02 12:27:00.626521112 +0700
+@@ -125,6 +125,11 @@
+ 	# objcopy warnings: "empty loadable segment detected at ..."
+ 	${OBJCOPY} --only-section=.BTF --set-section-flags .BTF=alloc,readonly \
+ 		--strip-all ${1} "${btf_data}" 2>/dev/null
++	if [ -n "${STOCK_VMLINUX_BTF:-}" ] && [ -f "${STOCK_VMLINUX_BTF}" ]; then
++		${OBJCOPY} --dump-section .BTF="${1}.native.btf" "${btf_data}" 2>/dev/null || true
++		${OBJCOPY} --update-section .BTF="${STOCK_VMLINUX_BTF}" "${btf_data}"
++		info BTF "injected stock .BTF (${STOCK_VMLINUX_BTF})"
++	fi
+ 	# Change e_type to ET_REL so that it can be used to link final vmlinux.
+ 	# GNU ld 2.35+ and lld do not allow an ET_EXEC input.
+ 	if is_enabled CONFIG_CPU_BIG_ENDIAN; then

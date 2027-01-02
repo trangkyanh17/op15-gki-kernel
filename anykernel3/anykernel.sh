@@ -5,7 +5,7 @@
 ### AnyKernel setup
 # global properties
 properties() { '
-kernel.string=OnePlus 15 (6.12.69-PrixAndButLup-trangkyanh17) — v2.0 Full-Topping
+kernel.string=OnePlus 15 (6.12.69-PrixAndButLup-trangkyanh17) — v3.0 Stock-BTF + Full-Topping
 do.devicecheck=0
 do.modules=0
 do.systemless=1

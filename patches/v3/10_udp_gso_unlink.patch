@@ -1,0 +1,24 @@
+diff --git a/net/ipv4/udp.c b/net/ipv4/udp.c
+index af7afbf7a0c64..3dc52429d852f 100644
+--- a/net/ipv4/udp.c
++++ b/net/ipv4/udp.c
+@@ -2290,6 +2290,7 @@ static int udp_queue_rcv_skb(struct sock *sk, struct sk_buff *skb)
+ 	__skb_push(skb, -skb_mac_offset(skb));
+ 	segs = udp_rcv_segment(sk, skb, true);
+ 	skb_list_walk_safe(segs, skb, next) {
++		skb_mark_not_on_list(skb);
+ 		__skb_pull(skb, skb_transport_offset(skb));
+ 
+ 		udp_post_segment_fix_csum(skb);
+diff --git a/net/ipv6/udp.c b/net/ipv6/udp.c
+index 5e08d24822e55..08ad87c0dff9c 100644
+--- a/net/ipv6/udp.c
++++ b/net/ipv6/udp.c
+@@ -855,6 +855,7 @@ static int udpv6_queue_rcv_skb(struct sock *sk, struct sk_buff *skb)
+ 	__skb_push(skb, -skb_mac_offset(skb));
+ 	segs = udp_rcv_segment(sk, skb, false);
+ 	skb_list_walk_safe(segs, skb, next) {
++		skb_mark_not_on_list(skb);
+ 		__skb_pull(skb, skb_transport_offset(skb));
+ 
+ 		udp_post_segment_fix_csum(skb);

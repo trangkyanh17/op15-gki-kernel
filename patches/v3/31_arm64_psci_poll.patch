@@ -1,0 +1,13 @@
+diff --git a/arch/arm64/kernel/psci.c b/arch/arm64/kernel/psci.c
+index fabd732d0a2d..0b3d20fb6a70 100644
+--- a/arch/arm64/kernel/psci.c
++++ b/arch/arm64/kernel/psci.c
+@@ -100,7 +100,7 @@ static int cpu_psci_cpu_kill(unsigned int cpu)
+ 			return 0;
+ 		}
+ 
+-		usleep_range(100, 1000);
++		usleep_range(50, 100);
+ 	} while (time_before(jiffies, end));
+ 
+ 	pr_warn("CPU%d may not have shut down cleanly (AFFINITY_INFO reports %d)\n",

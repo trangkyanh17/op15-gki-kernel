@@ -280,12 +280,30 @@ jobs:
             echo "[+] Applied $APPLIED_CVES 6.12 CVE backports (verified by Gate 2 0-CRC ABI Gate)"
           fi
 
+          echo "[*] 8/8: v3.0 Breakthroughs (Stock .BTF Hook + CVE-2026-143204/143466 + NETLINK_SOCK_DIAG + IPv4 UID Reroute + 24 Upstream/Android Hotpath Patches)"
+          patch -p1 --forward --fuzz=0 < "$LP/stock_btf_inject_612.patch"
+          patch -p1 --forward --fuzz=0 < "$LP/cve_2026_143204_kmi_safe.patch"
+          patch -p1 --forward --fuzz=0 < "$LP/ipv4_reroute_uid_612.patch"
+          patch -p1 --forward --fuzz=0 < "$LP/hide_netlink_unix_diag_612.patch"
+          V3_APPLIED=0
+          for vp in "$LP/v3/"*.patch; do
+            [ -f "$vp" ] || continue
+            if patch -p1 -R --dry-run -s -f < "$vp" >/dev/null 2>&1; then
+              echo "  [=] Already present: $(basename "$vp")"
+              continue
+            fi
+            patch -p1 --forward --no-backup-if-mismatch < "$vp"
+            echo "  [+] Applied v3.0: $(basename "$vp")"
+            V3_APPLIED=$((V3_APPLIED + 1))
+          done
+          echo "[+] Applied $V3_APPLIED verified v3.0 patches"
+
           REJS=$(find . -name '*.rej')
           if [ -n "$REJS" ]; then
             echo "::error::Patch rejects detected: $REJS" >&2
             exit 1
           fi
-          echo "[+] All OnePlus 15 6.12.69 v2.0 patches applied cleanly with 0 rejects!"
+          echo "[+] All OnePlus 15 6.12.69 v3.0 patches applied cleanly with 0 rejects!"
 
       - name: Apply Branding, Config Fragment & Build Kernel (6.12.69-android16-6)
         working-directory: ${{ github.workspace }}/kernel/common
@@ -342,8 +360,15 @@ jobs:
             echo "[+] Enabled AOSP AutoFDO: gki/aarch64/afdo/kernel.afdo"
           fi
 
-          echo "[*] Stage 2: Building Image (AutoFDO + MLGO + GENDWARFKSYMS CRCs)"
-          make -j"$(nproc)" O="$OUT" $AFDO_ARG KCFLAGS="$KCFLAGS_EXTRA" Image
+          # Decompress exact stock OP15 vmlinux .BTF (7,047,098 bytes, str_len=2780238)
+          # Injected in scripts/link-vmlinux.sh BEFORE resolve_btfids -> revives HMBird BPF v2 (sched_ext)
+          # AND eliminates /sys/kernel/btf/vmlinux custom symbol leaks!
+          zstd -d -f "${{ github.workspace }}/kmi/stock_vmlinux.btf.zst" -o "${{ github.workspace }}/stock_vmlinux.btf"
+          export STOCK_VMLINUX_BTF="${{ github.workspace }}/stock_vmlinux.btf"
+          ls -lh "$STOCK_VMLINUX_BTF"
+
+          echo "[*] Stage 2: Building Image (AutoFDO + MLGO + Stock .BTF Injection + GENDWARFKSYMS CRCs)"
+          make -j"$(nproc)" O="$OUT" $AFDO_ARG STOCK_VMLINUX_BTF="$STOCK_VMLINUX_BTF" KCFLAGS="$KCFLAGS_EXTRA" Image
 
           ls -lh "$OUT/arch/arm64/boot/Image" "$OUT/vmlinux.symvers"
 
@@ -456,6 +481,9 @@ jobs:
           # Gate 4: IKCFG Stealth Gate
           python3 "${{ github.workspace }}/scripts/verify_ikcfg_stealth.py" "$OUT/Image"
 
+          # Gate 5: Verify exact Stock OP15 .BTF blob is embedded verbatim in Image
+          python3 -c 'import hashlib, subprocess, sys; img = open(sys.argv[1], "rb").read(); btf = subprocess.check_output(["zstd", "-d", "-c", sys.argv[2]]); pos = img.find(btf); assert pos != -1, "Gate 5 FAILED: exact stock_vmlinux.btf NOT found in Image!"; print(f"[+] Gate 5 (Stock .BTF Gate) PASSED: {len(btf)}-byte OP15 stock .BTF embedded at 0x{pos:x} (sha256={hashlib.sha256(btf).hexdigest()[:16]}...)")' "$OUT/Image" "${{ github.workspace }}/kmi/stock_vmlinux.btf.zst"
+
           # Binary feature sanity checks
           grep -qa "jdwp-control" "$OUT/Image" || { echo "::error::Missing jdwp-control /proc/net/unix filter" >&2; exit 1; }
           grep -qa "u:r:su:s0" "$OUT/Image" || { echo "::error::Missing Dual-SID avc_spoof marker" >&2; exit 1; }
@@ -474,7 +502,7 @@ jobs:
           file "$AK3/tools/busybox" | grep -q "ARM aarch64" \
             || { echo "::error::AnyKernel3 tools/busybox must be 64-bit ARM aarch64 for SM8850!" >&2; exit 1; }
 
-          ZIP_NAME="AK3-OP15-6.12.${SUBLEVEL}-PrixAndButLup-trangkyanh17-v2.0.zip"
+          ZIP_NAME="AK3-OP15-6.12.${SUBLEVEL}-PrixAndButLup-trangkyanh17-v3.0.zip"
           (cd "$AK3" && zip -r9 "$OUT/$ZIP_NAME" ./* -x "*.git*" -x "README.md")
           sha256sum "$OUT/$ZIP_NAME" "$OUT/Image" > "$OUT/SHA256SUMS.txt"
           cat "$OUT/SHA256SUMS.txt"
@@ -484,7 +512,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: op15-6.12.${{ env.SUBLEVEL }}-PrixAndButLup-v2.0
+          name: op15-6.12.${{ env.SUBLEVEL }}-PrixAndButLup-v3.0
           path: ${{ github.workspace }}/out-artifacts/
           if-no-files-found: warn
           compression-level: 6
