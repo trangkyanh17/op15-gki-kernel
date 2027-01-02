@@ -5,7 +5,7 @@
  		struct inet_connection_sock *newicsk = inet_csk(newsk);
  
 -		inet_sk_set_state(newsk, TCP_SYN_RECV);
-+		newicsk->android_kabi_reserved1 = 0;
++		newicsk->__kabi_reserved1 = 0;
 +	inet_sk_set_state(newsk, TCP_SYN_RECV);
  		newicsk->icsk_bind_hash = NULL;
  		newicsk->icsk_bind2_hash = NULL;
@@ -17,8 +17,8 @@
  	}
  	WARN_ON(!sk_unhashed(sk));
 +
-+	if (unlikely(inet_csk(sk)->android_kabi_reserved1 &&
-+		     inet_csk(sk)->android_kabi_reserved1 != TCP_LISTEN))
++	if (unlikely(inet_csk(sk)->__kabi_reserved1 &&
++		     inet_csk(sk)->__kabi_reserved1 != TCP_LISTEN))
 +		return -EINVAL;
 +
  	ilb2 = inet_lhash2_bucket_sk(hashinfo, sk);
@@ -28,7 +28,7 @@
  	int step, l3mdev;
  	u32 index;
  
-+	if (unlikely(inet_csk(sk)->android_kabi_reserved1 == TCP_LISTEN))
++	if (unlikely(inet_csk(sk)->__kabi_reserved1 == TCP_LISTEN))
 +		return -EINVAL;
 +
  	if (port) {
