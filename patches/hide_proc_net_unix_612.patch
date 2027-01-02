@@ -1,53 +1,44 @@
---- a/net/unix/af_unix.c
-+++ b/net/unix/af_unix.c
-@@ -117,6 +117,40 @@
- #include <linux/file.h>
- #include <linux/btf_ids.h>
- #include <linux/bpf-cgroup.h>
-+#ifdef CONFIG_KSU_SUSFS
-+#include <linux/susfs_def.h>
+--- a/net/unix/af_unix.c	2027-01-02 11:03:54.863888660 +0700
++++ b/net/unix/af_unix.c	2027-01-02 11:03:54.863990067 +0700
+@@ -112,6 +112,31 @@
+ #include <linux/mount.h>
+ #ifdef CONFIG_KSU_SUSFS
+ #include <linux/susfs_def.h>
 +
-+static bool unix_is_hidden_bsd_path(const char *upath, int ulen)
++static bool unix_is_hidden_adb_path(const char *upath, int ulen)
 +{
-+	if (ulen <= 0 || !upath[0])
++	if (ulen <= 0)
 +		return false;
-+	if (upath[ulen - 1] == '\0')
-+		ulen--;
-+	if (ulen == (int)(sizeof("/dev/socket/adbd") - 1) &&
-+	    !memcmp(upath, "/dev/socket/adbd",
-+		    sizeof("/dev/socket/adbd") - 1))
-+		return true;
-+	if (ulen >= (int)(sizeof("/data/adb/") - 1) &&
-+	    !memcmp(upath, "/data/adb/", sizeof("/data/adb/") - 1))
-+		return true;
++	if (upath[0]) {
++		if (upath[ulen - 1] == '\0')
++			ulen--;
++		if (ulen == (int)(sizeof("/dev/socket/adbd") - 1) &&
++		    !memcmp(upath, "/dev/socket/adbd", sizeof("/dev/socket/adbd") - 1))
++			return true;
++		if (ulen >= (int)(sizeof("/data/adb/") - 1) &&
++		    !memcmp(upath, "/data/adb/", sizeof("/data/adb/") - 1))
++			return true;
++	} else {
++		const int jlen = sizeof("jdwp-control") - 1;
++		if (ulen >= 1 + jlen && !memcmp(upath + 1, "jdwp-control", jlen) &&
++		    (ulen == 1 + jlen || upath[1 + jlen] == '\0'))
++			return true;
++		if (ulen >= 1 + (int)(sizeof("/data/adb/") - 1) &&
++		    !memcmp(upath + 1, "/data/adb/", sizeof("/data/adb/") - 1))
++			return true;
++	}
 +	return false;
 +}
-+
-+static bool unix_is_hidden_abstract_path(const char *upath, int ulen)
-+{
-+	const int jlen = sizeof("jdwp-control") - 1;
-+
-+	if (ulen < 1 + jlen || upath[0])
-+		return false;
-+	if (!memcmp(upath + 1, "jdwp-control", jlen) &&
-+	    (ulen == 1 + jlen || upath[1 + jlen] == '\0'))
-+		return true;
-+	if (ulen >= 1 + (int)(sizeof("/data/adb/") - 1) &&
-+	    !memcmp(upath + 1, "/data/adb/", sizeof("/data/adb/") - 1))
-+		return true;
-+	return false;
-+}
-+#endif
- 
- static atomic_long_t unix_nr_socks;
- static struct hlist_head bsd_socket_buckets[UNIX_HASH_SIZE / 2];
-@@ -1132,6 +1166,14 @@ static struct sock *unix_find_bsd(struct sockaddr_un *sunaddr, int addr_len,
+ #endif
+ #include <net/checksum.h>
+ #include <linux/security.h>
+@@ -1215,6 +1240,14 @@
  	int err;
  
  	unix_mkname_bsd(sunaddr, addr_len);
 +#ifdef CONFIG_KSU_SUSFS
 +	if (unlikely(susfs_is_current_app_uid() &&
-+		     unix_is_hidden_bsd_path(sunaddr->sun_path,
++		     unix_is_hidden_adb_path(sunaddr->sun_path,
 +					     addr_len - offsetof(struct sockaddr_un, sun_path)))) {
 +		err = -ENOENT;
 +		goto fail;
@@ -56,36 +47,25 @@
  	err = kern_path(sunaddr->sun_path, LOOKUP_FOLLOW, &path);
  	if (err)
  		goto fail;
-@@ -1175,6 +1217,12 @@ static struct sock *unix_find_abstract(struct net *net,
+@@ -1258,6 +1291,12 @@
  	struct dentry *dentry;
  	struct sock *sk;
  
 +#ifdef CONFIG_KSU_SUSFS
 +	if (unlikely(susfs_is_current_app_uid() &&
-+		     unix_is_hidden_abstract_path(sunaddr->sun_path,
-+						  addr_len - offsetof(struct sockaddr_un, sun_path))))
++		     unix_is_hidden_adb_path(sunaddr->sun_path,
++					     addr_len - offsetof(struct sockaddr_un, sun_path))))
 +		return ERR_PTR(-ECONNREFUSED);
 +#endif
  	sk = unix_find_socket_byname(net, sunaddr, addr_len, hash);
  	if (!sk)
  		return ERR_PTR(-ECONNREFUSED);
-@@ -3425,6 +3473,19 @@ static int unix_seq_show(struct seq_file *seq, void *v)
- 		struct sock *s = v;
- 		struct unix_sock *u = unix_sk(s);
- 		unix_state_lock(s);
-+#ifdef CONFIG_KSU_SUSFS
-+		if (unlikely(u->addr && susfs_is_current_app_uid())) {
-+			int ulen = u->addr->len -
-+				   offsetof(struct sockaddr_un, sun_path);
-+			const char *upath = u->addr->name->sun_path;
-+
-+			if (unix_is_hidden_bsd_path(upath, ulen) ||
-+			    unix_is_hidden_abstract_path(upath, ulen)) {
-+				unix_state_unlock(s);
-+				return 0;
-+			}
-+		}
-+#endif
- 
- 		seq_printf(seq, "%pK: %08X %08X %08X %04X %02X %5lu",
- 			s,
+@@ -3517,7 +3556,7 @@
+ 					unix_state_unlock(s);
+ 					return 0;
+ 				}
+-				if (sp[0] && path_len >= 16 && !memcmp(sp, "/dev/socket/adbd", 16)) {
++				if (unix_is_hidden_adb_path(sp, path_len)) {
+ 					unix_state_unlock(s);
+ 					return 0;
+ 				}
