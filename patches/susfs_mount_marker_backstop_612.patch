@@ -1,0 +1,94 @@
+--- a/fs/proc_namespace.c	2027-01-02 10:49:46.526447615 +0700
++++ b/fs/proc_namespace.c	2027-01-02 10:49:46.526539283 +0700
+@@ -24,6 +24,37 @@
+ #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
+ extern struct static_key_false susfs_is_hide_sus_mnts_for_non_su_procs_enabled;
+ extern bool susfs_is_current_ksu_domain(void);
++
++static bool susfs_buf_contains_ci(const char *buf, size_t len,
++				  const char *needle, size_t nlen)
++{
++	size_t i, j;
++
++	if (!nlen || len < nlen)
++		return false;
++	for (i = 0; i <= len - nlen; i++) {
++		for (j = 0; j < nlen; j++) {
++			char c = buf[i + j];
++			if (c >= 'A' && c <= 'Z')
++				c += 'a' - 'A';
++			if (c != needle[j])
++				break;
++		}
++		if (j == nlen)
++			return true;
++	}
++	return false;
++}
++
++static bool susfs_has_hidden_mnt_marker(const char *buf, size_t len)
++{
++	return susfs_buf_contains_ci(buf, len, "/data/adb", 9) ||
++	       susfs_buf_contains_ci(buf, len, "/adb/", 5) ||
++	       susfs_buf_contains_ci(buf, len, "kernelsu", 8) ||
++	       susfs_buf_contains_ci(buf, len, "magisk", 6) ||
++	       susfs_buf_contains_ci(buf, len, "zygisk", 6) ||
++	       susfs_buf_contains_ci(buf, len, "/debug_ramdisk", 14);
++}
+ #endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
+ 
+ static __poll_t mounts_poll(struct file *file, poll_table *wait)
+@@ -251,6 +282,7 @@
+ 	struct path mnt_path = { .dentry = mnt->mnt_root, .mnt = mnt };
+ 	struct super_block *sb = mnt_path.dentry->d_sb;
+ 	int err;
++	size_t start = m->count;
+ 
+ 	if (r->mnt_id >= DEFAULT_KSU_MNT_ID)
+ 		return 0;
+@@ -278,6 +310,9 @@
+ 		err = sb->s_op->show_options(m, mnt_path.dentry);
+ 	seq_puts(m, " 0 0\n");
+ out:
++	if (!err && !seq_has_overflowed(m) && m->count > start &&
++	    susfs_has_hidden_mnt_marker(m->buf + start, m->count - start))
++		m->count = start;
+ 	return err;
+ }
+ 
+@@ -288,6 +323,7 @@
+ 	struct super_block *sb = mnt->mnt_sb;
+ 	struct path mnt_path = { .dentry = mnt->mnt_root, .mnt = mnt };
+ 	int err;
++	size_t start = m->count;
+ 
+ 	if (r->mnt_id >= DEFAULT_KSU_MNT_ID)
+ 		return 0;
+@@ -339,6 +375,9 @@
+ 		err = sb->s_op->show_options(m, mnt->mnt_root);
+ 	seq_putc(m, '\n');
+ out:
++	if (!err && !seq_has_overflowed(m) && m->count > start &&
++	    susfs_has_hidden_mnt_marker(m->buf + start, m->count - start))
++		m->count = start;
+ 	return err;
+ }
+ 
+@@ -349,6 +388,7 @@
+ 	struct path mnt_path = { .dentry = mnt->mnt_root, .mnt = mnt };
+ 	struct super_block *sb = mnt_path.dentry->d_sb;
+ 	int err;
++	size_t start = m->count;
+ 
+ 	if (r->mnt_id >= DEFAULT_KSU_MNT_ID)
+ 		return 0;
+@@ -387,6 +427,9 @@
+ 
+ 	seq_putc(m, '\n');
+ out:
++	if (!err && !seq_has_overflowed(m) && m->count > start &&
++	    susfs_has_hidden_mnt_marker(m->buf + start, m->count - start))
++		m->count = start;
+ 	return err;
+ }
+ #endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT

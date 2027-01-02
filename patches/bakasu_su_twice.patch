@@ -1,0 +1,23 @@
+--- a/kernel/feature/sucompat.c
++++ b/kernel/feature/sucompat.c
+@@ -360,7 +360,8 @@
+     revert_creds(old_cred);
+     pending_sucompat = ksu_sulog_capture_sucompat_manual(filename, *argv, GFP_KERNEL);
+ 
+-    escape_with_root_profile();
++    if (current_euid().val)
++        escape_with_root_profile();
+     memcpy((void *)filename, ksud_path, sizeof(ksud_path));
+ 
+     ksu_sulog_emit_pending(pending_sucompat, 0, GFP_KERNEL);
+--- a/kernel/supercall/dispatch.c
++++ b/kernel/supercall/dispatch.c
+@@ -56,7 +56,7 @@
+     __u32 audit_euid = ksu_get_uid_t(current_euid());
+ 
+     pr_info("allow root for: %d\n", audit_uid);
+-    ret = escape_with_root_profile();
++    ret = current_euid().val ? escape_with_root_profile() : 0;
+     ksu_sulog_emit_grant_root(ret, audit_uid, audit_euid, GFP_KERNEL);
+ 
+     return ret;

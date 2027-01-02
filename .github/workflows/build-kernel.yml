@@ -108,22 +108,37 @@ jobs:
           "$TC/rust/bin/rustc" --version
           "$TC/clang-tools/bin/bindgen" --version
 
-      - name: Clone Patch Ecosystems & AnyKernel3
+      - name: Clone Pinned Patch Ecosystems & AnyKernel3
         run: |
           set -euo pipefail
-          git clone --depth=1 https://github.com/Bouteillepleine/kernel_patches.git "${{ github.workspace }}/bouteille_patches"
-          git clone --depth=1 https://github.com/WildKernels/kernel_patches.git "${{ github.workspace }}/wild_patches"
+          git clone https://github.com/Bouteillepleine/kernel_patches.git "${{ github.workspace }}/bouteille_patches"
+          git -C "${{ github.workspace }}/bouteille_patches" checkout 60d0d9c3613de475b8093c30befcdd70d4a54abb
+          git clone https://github.com/Bouteillepleine/OPlus-Kernels_SUSFS_NMS.git "${{ github.workspace }}/oplus_nms"
+          git -C "${{ github.workspace }}/oplus_nms" checkout d50a2061e40fdc7956ed200dcaa1e86f95364854
+          git clone https://github.com/WildKernels/kernel_patches.git "${{ github.workspace }}/wild_patches"
+          git -C "${{ github.workspace }}/wild_patches" checkout 2c195f5d3fb936cd5a0e18e33862071f591abd7a
           git clone --depth=1 https://github.com/WildKernels/AnyKernel3.git "${{ github.workspace }}/AnyKernel3"
 
-      - name: Setup BakaSU (full git clone + 6.12 KSU_KERNEL_DIR fix)
+      - name: Setup BakaSU (pinned @ fb554f32da + #4148 + Hardening Trio + 6.12 Kbuild fix)
         working-directory: ${{ github.workspace }}/kernel
         run: |
           set -euo pipefail
           git clone https://github.com/Baka-SU/BakaSU.git -b main BakaSU
+          git -C BakaSU checkout fb554f32da6171611ef8f99350a593e752d17979
           BAKASU_COMMIT=$(git -C BakaSU rev-parse HEAD)
           BAKASU_COUNT=$(git -C BakaSU rev-list --count HEAD)
           echo "BAKASU_COMMIT=$BAKASU_COMMIT" >> "$GITHUB_ENV"
           echo "[+] BakaSU @ ${BAKASU_COMMIT:0:12} (commits=$BAKASU_COUNT)"
+
+          # Apply #4148 (policydb.len) + BakaSU hardening trio
+          (
+            cd BakaSU
+            patch -p1 --forward --fuzz=0 < "${{ github.workspace }}/patches/bakasu_pr4148_sepolicy_len.patch"
+            patch -p1 --forward < "${{ github.workspace }}/oplus_nms/patches/managers/bakasu_apk_v2_only.patch"
+            patch -p1 --forward < "${{ github.workspace }}/oplus_nms/patches/managers/pkg_observer_release_data.patch"
+            patch -p1 --forward --fuzz=0 < "${{ github.workspace }}/patches/bakasu_su_twice.patch"
+          )
+          echo "[+] Applied BakaSU #4148 + apk_v2_only + pkg_observer_release_data + su_twice"
 
           # 6.12 Kbuild changed $(src) semantics on symlinked drivers/kernelsu
           sed -i \
@@ -137,12 +152,12 @@ jobs:
           grep -q 'source "drivers/kernelsu/Kconfig"' common/drivers/Kconfig || \
             sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' common/drivers/Kconfig
 
-      - name: Setup SUSFS v2.4.0 (pure simonpunk gki-android16-6.12 @ 6f9e0f80) + Dual-SID avc_spoof
+      - name: Setup SUSFS v2.4.0 (pure simonpunk gki-android16-6.12 @ 6f9e0f80) + Dual-SID avc_spoof + Mount Backstop
         run: |
           set -euo pipefail
           git clone https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android16-6.12 "${{ github.workspace }}/susfs4ksu"
           cd "${{ github.workspace }}/susfs4ksu"
-          git checkout 6f9e0f80
+          git checkout 6f9e0f806636b2fcf871426791ef820a49d52192
           SUSFS_COMMIT=$(git rev-parse HEAD)
           echo "SUSFS_COMMIT=$SUSFS_COMMIT" >> "$GITHUB_ENV"
           echo "[+] SUSFS @ ${SUSFS_COMMIT:0:12} (pure simonpunk gki-android16-6.12)"
@@ -166,70 +181,103 @@ jobs:
           fi
           rm -f 50_add_susfs_in_gki-android16-6.12.patch
 
-          # Dual-SID inline avc_spoof (spoof both u:r:ksu:s0 and u:r:su:s0)
+          # Dual-SID inline avc_spoof + post-decrypt mount-marker backstop + readdir adbd hide
           patch -p1 --forward --fuzz=0 < "${{ github.workspace }}/patches/avc_spoof_dual_sid_612.patch"
-          echo "[+] SUSFS v2.4.0 + Dual-SID inline avc_spoof applied with 0 rejects"
+          patch -p1 --forward --fuzz=0 < "${{ github.workspace }}/patches/susfs_mount_marker_backstop_612.patch"
+          patch -p1 --forward < "${{ github.workspace }}/wild_patches/common/hide_adb_jdwp_sockets.patch"
+          echo "[+] SUSFS v2.4.0 + Dual-SID avc_spoof + mount_marker_backstop + readdir hide applied with 0 rejects"
 
-      - name: Setup Baseband Guard (BBG — BLOCK_BOOT=n for gbl-chainload Mode 1)
+      - name: Setup Baseband Guard (BBG @ 48d9fdea64 + LSM slot & SID fixes)
         working-directory: ${{ github.workspace }}/kernel
         run: |
           set -euo pipefail
-          curl -fsSL --retry 5 --retry-delay 5 https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/main/setup.sh | bash
+          curl -fsSL --retry 5 --retry-delay 5 https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/48d9fdea643bcb41d204541400e9d8656b97a54f/setup.sh | bash
+          # Fix Bug #1: add BBG_ENABLED to include/linux/lsm_count.h so bpf LSM is NOT evicted!
+          patch -d common -p1 --forward < "${{ github.workspace }}/oplus_nms/patches/common/bbg_lsm_slot.patch"
+          # Fix Bug #2: retry u:r:ksu:s0 SID lookup & IS_ERR_OR_NULL(bdev)
+          patch -d Baseband-guard -p1 --forward < "${{ github.workspace }}/oplus_nms/patches/common/bbg_fixes.patch"
           sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' common/security/Kconfig
           grep -n "baseband_guard" common/security/Kconfig
+          grep -n "BBG_ENABLED" common/include/linux/lsm_count.h
 
-      - name: Apply Verified Full-Topping 6.12 Patches (BBRv3 v8 + ADIOS + NTSync + CVEs + Sultan + Stealth)
+      - name: Apply Verified Full-Topping v2.0 6.12 Patches (BBRv3 + ADIOS + NTSync + Perf/Power + Stealth + Fixes + CVEs)
         working-directory: ${{ github.workspace }}/kernel/common
         run: |
           set -euo pipefail
           BP="${{ github.workspace }}/bouteille_patches/common"
+          OP="${{ github.workspace }}/oplus_nms/patches"
           WP="${{ github.workspace }}/wild_patches/common"
           LP="${{ github.workspace }}/patches"
 
-          echo "[*] 1/6: Networking (0-struct-change BBRv3 v8 + TFO=3 + slow_start_after_idle=0)"
+          echo "[*] 1/7: Networking (0-struct-change BBRv3 v8 + slow_start_after_idle=0, keep TFO=1 + RNDIS overflow fix)"
           patch -p1 --forward < "$BP/bbrv3/0001-net-tcp-backport-BBRv3-to-android16-6.12.patch"
           patch -p1 --forward < "$BP/bbrv3/0002-net-tcp-bbr3-add-debugfs-diagnostics-and-runtime-tunables.patch"
           patch -p1 --forward < "$BP/bbrv3/0003-net-tcp-bbr3-own-the-private-ctx-per-socket-6.12.patch"
           patch -p1 --forward --fuzz=0 < "$LP/tcp_tfo3_no_idle_ss_612.patch"
+          patch -p1 --forward < "$OP/common/rndis_host_overflow.patch"
 
-          echo "[*] 2/6: Storage (ADIOS v4.0.0-rc1 for UFS 4.1)"
+          echo "[*] 2/7: Storage (ADIOS v4.0.0-rc1 + EROFS 64-page reserve + EROFS LZ4 +65 margin)"
           patch -p1 --forward < "$WP/adios/adios_ioscheduler_6.12.patch"
+          patch -p1 --forward < "$OP/6.12/erofs_reserved_pages.patch"
+          patch -p1 --forward --fuzz=0 < "$LP/erofs_lz4_margin_65_612.patch"
 
-          echo "[*] 3/6: Gaming (Full NTSync 6.14 backport — replace incomplete 6.12 stub)"
+          echo "[*] 3/7: Gaming, USB & OPlus Charging (NTSync 6.14 + Switch2 + USB Big ISO + OPlus 900mA/PPS)"
           rm -f include/uapi/linux/ntsync.h drivers/misc/ntsync.c
           patch -p1 --forward < "$BP/ntsync/ntsync_compat_android16-6.12.patch"
           patch -p1 --forward < "$BP/ntsync/ntsync_base.patch"
+          patch -p1 --forward < "$OP/common/oplus_usb900.patch"
+          patch -p1 --forward < "$OP/common/oplus_pps.patch"
+          patch -p1 --forward < "$OP/common/usb_big_iso.patch"
+          patch -p1 --forward < "$OP/common/nintendo_switch2.patch"
+          patch -p1 --forward < "$OP/common/nintendo_switch2_android.patch"
 
-          echo "[*] 4/6: Sultan 0-ABI-drift micro-optimizations"
+          echo "[*] 4/7: Power, Thermal, Memory & Micro-Opts (0-ABI-drift)"
           patch -p1 --forward < "$WP/kernfs_stackbuf_6.12.patch"
           patch -p1 --forward -F 3 < "$WP/avoid_extra_s2idle_wake_attempts.patch"
+          patch -p1 --forward < "$OP/6.12/freeze_without_wakeup.patch"
+          patch -p1 --forward < "$OP/6.12/workingset_nokmem.patch"
+          patch -p1 --forward < "$OP/6.12/thermal_step_wise.patch"
+          patch -p1 --forward < "$OP/common/alarmtimer_wakeup_time.patch"
+          patch -p1 --forward < "$WP/rcu_unbound_6.12.patch"
+          patch -p1 --forward --fuzz=0 < "$LP/clear_page_align_612.patch"
+          patch -p1 --forward < "$WP/reduce_pci_pme_wakeups.patch"
 
-          echo "[*] 5/6: Stealth (IKCFG clean_config.sed + /proc/net/unix filter)"
+          echo "[*] 5/7: Stealth (IKCFG clean_config.sed + upgraded AF_UNIX seq/find_bsd/find_abstract filter)"
           cp "${{ github.workspace }}/scripts/clean_config.sed" kernel/clean_config.sed
           patch -p1 --forward --fuzz=0 < "$LP/strip_config_data_612.patch"
           patch -p1 --forward --fuzz=0 < "$LP/hide_proc_net_unix_612.patch"
 
-          echo "[*] 6/6: 0-Header-Change 6.12 CVE Security Backports"
+          echo "[*] 6/7: Upstream 6.12 Non-CVE Fixes (fuse-bpf, f2fs, Rust ashmem, ci_alias, fuse lookup_revalidate)"
+          COMMON_KERNEL_FOLDER="${{ github.workspace }}/kernel/common" \
+            bash "${{ github.workspace }}/bouteille_patches/scripts/apply_fixes.sh"
+          patch -p1 --forward < "$LP/fuse_bpf_lookup_revalidate_612.patch"
+
+          echo "[*] 7/7: Full 6.12 CVE Security Backports (markers-aware, includes CVE-2026-23394 / 143222 / 72322)"
           if [ "${{ inputs.apply_cves != false }}" = "true" ] && [ -d "$BP/cve/6.12" ]; then
+            D="$BP/cve/6.12"
             APPLIED_CVES=0
-            SKIPPED_HDR=0
-            for p in "$BP/cve/6.12/"*.patch; do
-              [ -f "$p" ] || continue
-              # Skip any CVE patch touching include/ headers to guarantee 0 GENDWARFKSYMS CRC drift
-              if grep -qE '^(\+\+\+|---) [ab]/include/' "$p"; then
-                SKIPPED_HDR=$((SKIPPED_HDR + 1))
-                continue
+            for n in $(ls "$D" | sed -nE 's/^([0-9]{4}-[A-Za-z0-9-]+)(\.v[0-9]+)?\.patch$/\1/p' | sort -u); do
+              r=""
+              for v in "$D/$n.patch" "$D/$n".v*.patch; do
+                [ -f "$v" ] || continue
+                if patch -p1 -R --dry-run -s -f -F0 < "$v" >/dev/null 2>&1; then r="already present"; break; fi
+                if patch -p1 --dry-run -s -f -F0 < "$v" >/dev/null 2>&1; then
+                  patch -p1 -s -f -F0 --no-backup-if-mismatch < "$v"
+                  r="applied $(basename "$v")"
+                  APPLIED_CVES=$((APPLIED_CVES + 1))
+                  break
+                fi
+              done
+              if [ -z "$r" ] && [ -f "$D/markers" ]; then
+                while IFS='|' read -r p f kind re; do
+                  [ "$p" = "$n" ] || continue
+                  if [ "$kind" = fixed ] && grep -qP -- "$re" "$f"; then r="already present (marker)"; break; fi
+                  if [ "$kind" = requires ] && ! grep -qsP -- "$re" "$f"; then r="not applicable"; break; fi
+                done < "$D/markers"
               fi
-              if patch -p1 -R --dry-run -s -f -F0 < "$p" >/dev/null 2>&1; then
-                continue
-              fi
-              if patch -p1 --dry-run -s -f -F0 < "$p" >/dev/null 2>&1; then
-                patch -p1 -s -f -F0 --no-backup-if-mismatch < "$p"
-                echo "  [+] Applied CVE: $(basename "$p")"
-                APPLIED_CVES=$((APPLIED_CVES + 1))
-              fi
+              echo "  [*] $n: ${r:-skipped}"
             done
-            echo "[+] Applied $APPLIED_CVES 0-header-change CVE backports (skipped $SKIPPED_HDR header-touching CVEs)"
+            echo "[+] Applied $APPLIED_CVES 6.12 CVE backports (verified by Gate 2 0-CRC ABI Gate)"
           fi
 
           REJS=$(find . -name '*.rej')
@@ -237,7 +285,7 @@ jobs:
             echo "::error::Patch rejects detected: $REJS" >&2
             exit 1
           fi
-          echo "[+] All OnePlus 15 6.12.69 patches applied cleanly with 0 rejects!"
+          echo "[+] All OnePlus 15 6.12.69 v2.0 patches applied cleanly with 0 rejects!"
 
       - name: Apply Branding, Config Fragment & Build Kernel (6.12.69-android16-6)
         working-directory: ${{ github.workspace }}/kernel/common
@@ -269,11 +317,15 @@ jobs:
           scripts/kconfig/merge_config.sh -m -O "$OUT" "$OUT/.config" "$OUT/op15.fragment"
           make O="$OUT" olddefconfig
 
-          # Optional Oryon-1 CPU tuning if clang-r536225 supports it
+          # Optional Oryon-1 CPU tuning (NO +nopauth, keep PAC!) + AOSP Clang MLGO regalloc
           KCFLAGS_EXTRA=""
           if echo 'int main(void){return 0;}' | clang -mcpu=oryon-1 --target=aarch64-linux-gnu -fsyntax-only -x c - >/dev/null 2>&1; then
             KCFLAGS_EXTRA="-mcpu=oryon-1"
             echo "[+] Enabled -mcpu=oryon-1 for SM8850 Oryon v3"
+          fi
+          if printf 'int f(int a){int s=0;for(int i=0;i<16;i++)s+=a^i;return s;}\n' | clang -O2 -mllvm -regalloc-enable-advisor=release --target=aarch64-linux-gnu -c -x c - -o /dev/null 2>/dev/null; then
+            KCFLAGS_EXTRA="$KCFLAGS_EXTRA -mllvm -regalloc-enable-advisor=release"
+            echo "[+] Enabled AOSP Clang MLGO register allocation advisor"
           fi
 
           # Verify Rust + bindgen + libclang 19.0.1 match before building
@@ -283,8 +335,15 @@ jobs:
           echo "[*] Stage 1: headers_install"
           make -j"$(nproc)" O="$OUT" headers_install
 
-          echo "[*] Stage 2: Building Image (generates vmlinux + vmlinux.symvers with GENDWARFKSYMS CRCs)"
-          make -j"$(nproc)" O="$OUT" KCFLAGS="$KCFLAGS_EXTRA" Image
+          # AOSP AutoFDO profile (matches stock OP15 CONFIG_AUTOFDO_CLANG=y)
+          AFDO_ARG=""
+          if [ -f "gki/aarch64/afdo/kernel.afdo" ]; then
+            AFDO_ARG="CLANG_AUTOFDO_PROFILE=$(pwd)/gki/aarch64/afdo/kernel.afdo"
+            echo "[+] Enabled AOSP AutoFDO: gki/aarch64/afdo/kernel.afdo"
+          fi
+
+          echo "[*] Stage 2: Building Image (AutoFDO + MLGO + GENDWARFKSYMS CRCs)"
+          make -j"$(nproc)" O="$OUT" $AFDO_ARG KCFLAGS="$KCFLAGS_EXTRA" Image
 
           ls -lh "$OUT/arch/arm64/boot/Image" "$OUT/vmlinux.symvers"
 
@@ -349,8 +408,17 @@ jobs:
           check_on "CONFIG_NTSYNC=y"
           check_on "CONFIG_NTFS3_FS=y"
           check_on "CONFIG_INPUT_JOYDEV=y"
+          check_on "CONFIG_AUTOFDO_CLANG=y"
+          check_on "CONFIG_CRYPTO_AES_ARM64_CE_CCM=y"
+          check_on "CONFIG_CRYPTO_NHPOLY1305_NEON=y"
+          check_on "CONFIG_CRYPTO_SHA3_ARM64=y"
+          check_on "CONFIG_PM_USERSPACE_AUTOSLEEP=y"
+          check_on "CONFIG_USB_CONFIGFS_F_HID=y"
+          check_on "CONFIG_HID_NINTENDO=y"
+          grep -q 'BBG_ENABLED' "${{ github.workspace }}/kernel/common/include/linux/lsm_count.h" \
+            || { echo "::error::BBG_ENABLED missing from lsm_count.h — bpf LSM would be evicted!" >&2; exit 1; }
 
-          echo "[+] Gate 1 (OnePlus 15 .config Safety Gate) PASSED!"
+          echo "[+] Gate 1 (OnePlus 15 .config & LSM Safety Gate) PASSED!"
 
       - name: Gate 2 — Mandatory 0-CRC-Drift ABI Gate (4,947 real OPlus 6.12-GEN6 symbols)
         run: |
@@ -406,7 +474,7 @@ jobs:
           file "$AK3/tools/busybox" | grep -q "ARM aarch64" \
             || { echo "::error::AnyKernel3 tools/busybox must be 64-bit ARM aarch64 for SM8850!" >&2; exit 1; }
 
-          ZIP_NAME="AK3-OP15-6.12.${SUBLEVEL}-PrixAndButLup-trangkyanh17-v1.1.zip"
+          ZIP_NAME="AK3-OP15-6.12.${SUBLEVEL}-PrixAndButLup-trangkyanh17-v2.0.zip"
           (cd "$AK3" && zip -r9 "$OUT/$ZIP_NAME" ./* -x "*.git*" -x "README.md")
           sha256sum "$OUT/$ZIP_NAME" "$OUT/Image" > "$OUT/SHA256SUMS.txt"
           cat "$OUT/SHA256SUMS.txt"
@@ -416,7 +484,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: op15-6.12.${{ env.SUBLEVEL }}-PrixAndButLup-v1.1
+          name: op15-6.12.${{ env.SUBLEVEL }}-PrixAndButLup-v2.0
           path: ${{ github.workspace }}/out-artifacts/
           if-no-files-found: warn
           compression-level: 6

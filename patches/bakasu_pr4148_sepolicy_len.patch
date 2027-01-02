@@ -1,0 +1,90 @@
+--- a/kernel/selinux/sepolicy.h	2027-01-02 10:49:49.250055818 +0700
++++ b/kernel/selinux/sepolicy.h	2027-01-02 10:49:49.250104991 +0700
+@@ -7,6 +7,7 @@
+ 
+ int ksu_dup_policydb(struct policydb *old_db, struct policydb *new_db);
+ void ksu_destroy_policydb(struct policydb *db);
++int ksu_update_sepolicy_len(struct policydb *db, const struct policydb *old_db);
+ 
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0) && !defined(KSU_COMPAT_HAS_POLICY_MUTEX)
+ /* The caller must hold the legacy policy lock. */
+--- a/kernel/selinux/sepolicy.c	2027-01-02 10:49:49.253013840 +0700
++++ b/kernel/selinux/sepolicy.c	2027-01-02 10:49:49.253111814 +0700
+@@ -1288,6 +1288,54 @@
+ #endif
+ }
+ 
++static void *ksu_serialize_policydb(struct policydb *db, size_t *len)
++{
++    size_t capacity, prev_len = 0;
++
++    capacity = *len + (size_t)db->p_types.nprim * (sizeof(u32) + sizeof(u64));
++    for (;;) {
++        void *data = vmalloc(capacity);
++        struct policy_file fp = { .data = data, .len = capacity };
++        size_t written;
++        int ret;
++
++        if (!data) {
++            pr_err("alloc policy buffer len %zu\n", capacity);
++            return ERR_PTR(-ENOMEM);
++        }
++        ret = policydb_write(db, &fp);
++        written = capacity - fp.len;
++        if (!ret) {
++            *len = written;
++            return data;
++        }
++        vfree(data);
++        if (ret != -EINVAL || written <= prev_len || capacity > SIZE_MAX / 2) {
++            pr_err("sepolicy: policydb_write: %d\n", ret);
++            return ERR_PTR(ret);
++        }
++        prev_len = written;
++        capacity *= 2;
++    }
++}
++
++int ksu_update_sepolicy_len(struct policydb *db, const struct policydb *old_db)
++{
++    size_t len = db->len;
++    void *data;
++
++    if (db->te_avtab.nel > old_db->te_avtab.nel)
++        len += (db->te_avtab.nel - old_db->te_avtab.nel) *
++               (sizeof(struct avtab_key) + sizeof(struct avtab_datum));
++
++    data = ksu_serialize_policydb(db, &len);
++    if (IS_ERR(data))
++        return PTR_ERR(data);
++    db->len = len;
++    vfree(data);
++    return 0;
++}
++
+ // result is len or errno
+ int ksu_dup_policydb(struct policydb *old_db, struct policydb *new_db)
+ {
+--- a/kernel/selinux/rules.c	2027-01-02 10:49:49.255791254 +0700
++++ b/kernel/selinux/rules.c	2027-01-02 10:49:49.255857871 +0700
+@@ -340,6 +340,10 @@
+     ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "sigkill");
+ 
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) || defined(KSU_COMPAT_HAS_POLICY_MUTEX)
++    if (ksu_update_sepolicy_len(db, &old_pol->policydb)) {
++        ksu_destroy_sepolicy(pol);
++        goto out_unlock;
++    }
+     rcu_assign_pointer(selinux_state.policy, pol);
+     ksu_publish_original_symbols(symbols);
+     synchronize_rcu();
+@@ -790,6 +794,9 @@
+         ksu_destroy_sepolicy(pol);
+         goto retry;
+     }
++    ret = ksu_update_sepolicy_len(db, &old_pol->policydb);
++    if (ret)
++        goto out_drop_new_policy;
+     symbols = ksu_advance_original_symbols(db, &old_pol->policydb, old_pol->latest_granting, seqno);
+     if (!symbols)
+         pr_warn("failed to carry original symbol metadata, use backup lookups\n");

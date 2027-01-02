@@ -1,9 +1,12 @@
 # =============================================================================
 # OnePlus 15 (CPH2745 / OP611FL1, SM8850 canoe) — Stock OxygenOS 17 Full-Topping
 # Base: AOSP android16-6.12 pinned @ 5fd39602326e (6.12.69-android16-6, KMI 6)
-# Stack: BakaSU (main, built-in SUSFS v2.4.0) + #4148 + Dual-SID avc_spoof
-#        + Baseband-guard (BLOCK_BOOT=n) + BBRv3 (0-struct-change) + ADIOS
-#        + NTSync + 44 CVE backports + Sultan micro-opts + IKCFG/unix stealth
+# Stack: BakaSU (main@fb554f32 + #4148 + apk_v2_only + pkg_observer + su_twice)
+#        + SUSFS v2.4.0 + Dual-SID avc_spoof + mount_marker_backstop + readdir/af_unix stealth
+#        + Baseband-guard (BLOCK_BOOT=n + bbg_lsm_slot + bbg_fixes)
+#        + AutoFDO + Clang MLGO + BBRv3 v8 + ADIOS + NTSync + 48 CVEs + 11 6.12 fixes
+#        + EROFS rsv/LZ4-65 + freeze_without_wakeup + workingset_nokmem + thermal_step_wise
+#        + alarmtimer + SM8850 HW crypto + oplus_usb900 + oplus_pps + Switch2/HID/ISO
 # Branding: 6.12.69-PrixAndButLup-trangkyanh17 (PrixAndButLup@trangkyanh17)
 # =============================================================================
 
@@ -28,6 +31,13 @@ CONFIG_LRU_GEN=y
 CONFIG_LRU_GEN_ENABLED=y
 CONFIG_ZRAM=m
 CONFIG_ZSMALLOC=m
+
+# --- AOSP AutoFDO & SM8850 Hardware Crypto + Suspend (0 CRC drift) ---
+CONFIG_AUTOFDO_CLANG=y
+CONFIG_CRYPTO_AES_ARM64_CE_CCM=y
+CONFIG_CRYPTO_NHPOLY1305_NEON=y
+CONFIG_CRYPTO_SHA3_ARM64=y
+CONFIG_PM_USERSPACE_AUTOSLEEP=y
 
 # --- Root: BakaSU (Built-in SUSFS v2.4.0 Inline Hooks + Multi-Manager) ---
 CONFIG_KSU=y
@@ -116,6 +126,8 @@ CONFIG_NTSYNC=y
 CONFIG_INPUT_JOYDEV=y
 CONFIG_JOYSTICK_XPAD=y
 CONFIG_JOYSTICK_XPAD_FF=y
+CONFIG_HID_NINTENDO=y
+CONFIG_USB_CONFIGFS_F_HID=y
 CONFIG_NTFS3_FS=y
 CONFIG_NTFS3_LZX_XPRESS=y
 CONFIG_NTFS3_FS_POSIX_ACL=y
